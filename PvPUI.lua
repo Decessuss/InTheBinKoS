@@ -9,6 +9,7 @@ function api.RefreshPvPStats()
     local entries=api.GetPvPStatsRows(mode)
     for key,button in pairs(window.tabs)do button:SetEnabled(key~=mode)end
     window.description:SetText(mode=="slain" and "Latest KoS defeats. Counts show each guild member's confirmed killing blows." or mode=="guild" and "Guild records since 0.6.0. Wins include credited assists." or (mode=="recent" and "Recent opponents, showing the latest recorded encounter with each." or "Your top 10 since 0.6.0. Wins include credited assists."))
+    if api.WorldPvPTotalsText then window.description:SetText(api.WorldPvPTotalsText())end
     window.empty:SetShown(#entries==0)
     window.empty:SetText(mode=="guild" and "Join a guild to see shared member records." or "No tracked encounters yet.")
     for i,row in ipairs(rows)do
@@ -22,7 +23,7 @@ function api.RefreshPvPStats()
             row.title:SetText(i .. ". " .. r.name .. "  |  " .. r.wins .. " wins / " .. r.losses .. " losses")
             if mode=="guild" then
                 row.detail:SetText(r.topCount>0 and ("Top opponent: " .. r.topName .. " (" .. r.topCount .. ")") or "No tracked wins yet")
-                row.extra:SetText("Last shared: " .. api.SightingAge({stamp=r.stamp}))
+                row.extra:SetText((r.worldHKs~=nil and(r.worldHKs.." World HKs | ")or"").."Last shared: " .. api.SightingAge({stamp=r.stamp}))
             else
                 local unknown=math.max(0,r.wins-r.blows-r.assists)
                 row.detail:SetText("Killing blows: " .. r.blows .. " | Assists: " .. r.assists .. (unknown>0 and (" | Earlier: " .. unknown) or ""))

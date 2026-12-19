@@ -6,8 +6,9 @@ upload=importlib.util.module_from_spec(spec);spec.loader.exec_module(upload)
 versions=[{'id':123,'name':'1.60.1','gameVersionTypeID':88568},
           {'id':999,'name':'1.60.1','gameVersionTypeID':1}]
 info=upload.metadata('v0.5.3',versions,'Changes')
-assert info['gameVersions']==[123] and info['releaseType']=='beta'
+assert info['gameVersions']==[123] and info['releaseType']=='release'
 assert not info['isMarkedForManualRelease']
+assert upload.metadata('v0.7.0-beta.1',versions,'Changes')['releaseType']=='beta'
 assert upload.metadata('v0.5.3-alpha.1',versions,'Changes')['releaseType']=='alpha'
 for tag,values in [('bad',versions),('v0.5.3',[]),('v0.5.3',versions+versions)]:
     try:upload.metadata(tag,values,'Changes')

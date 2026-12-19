@@ -25,7 +25,7 @@ def metadata(tag, versions, changelog):
     if len(matches) != 1:
         raise ValueError('Could not uniquely identify WoW Forever 1.60.1; refusing to guess.')
     return dict(displayName=tag.removeprefix('v'), gameVersions=matches,
-                releaseType='alpha' if '-alpha' in tag else 'beta',
+                releaseType='alpha' if '-alpha' in tag else 'beta' if '-' in tag else 'release',
                 changelog=changelog, changelogType='markdown', isMarkedForManualRelease=False)
 
 
@@ -65,10 +65,9 @@ def main():
             return json.load(response)
 
     versions = request('/game/versions')
-    info = metadata(args.tag, versions,
-                    f'Changes for {args.tag}:\n\nhttps://github.com/Decessuss/InTheBinKoS/releases/tag/{args.tag}\n\n'
-                    'All participating guild members should use the same addon version. '
-                    'Beta build: in-game testing is ongoing.')
+    notes_file = Path(__file__).resolve().parents[1] / 'docs' / 'releases' / f'{args.tag}.md'
+    notes = notes_file.read_text(encoding='utf-8') if notes_file.is_file() else f'Changes for {args.tag}:\n\nhttps://github.com/Decessuss/InTheBinKoS/releases/tag/{args.tag}'
+    info = metadata(args.tag, versions, notes)
     if args.check_only:
         print('CurseForge token and WoW Forever version lookup succeeded. No file uploaded.')
         return
@@ -86,7 +85,7 @@ def main():
     summary = os.environ.get('GITHUB_STEP_SUMMARY')
     if summary:
         with open(summary, 'a', encoding='utf-8') as out:
-            out.write(f'CurseForge beta uploaded: file **{file_id}**. Awaiting processing/review.\n')
+            out.write(f'CurseForge file uploaded: file **{file_id}**. Awaiting processing/review.\n')
 
 
 if __name__ == '__main__':

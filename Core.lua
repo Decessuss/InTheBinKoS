@@ -6,7 +6,7 @@ local roster, queue, requests, seen = {}, {}, {}, {}
 local rosterGUIDs={}
 local queuedMessages={}
 local unavailableWhispers={}
-local lastWhisperTarget,lastWhisperTime
+local recentWhispers={}
 local accessDelivery={}
 local announced={}
 local announcedGuilds={}
@@ -130,7 +130,7 @@ end
 -- Permanent addon administrator; peers apply the same guild-roster check.
 local function isNamedAdmin(name)
     local k=key(name)
-    return guild~=nil and k=="decessuss reaper" and roster[k]~=nil
+    return guild~=nil and (k=="decessuss reaper"or k=="decbank reaper")and roster[k]~=nil
 end
 local function isOfficer(name)
     local k=key(name)
@@ -157,7 +157,7 @@ local function rebuild()
     if scope ~= guild then
         guild, db = scope, nil
         queue, seen, requests = {}, {}, {}
-        queuedMessages={};unavailableWhispers={};lastWhisperTarget=nil;lastWhisperTime=nil
+        queuedMessages={};unavailableWhispers={};recentWhispers={}
         announced={};announcedGuilds={};localSoundTimes={};localGuildSoundTimes={};accessDelivery={}
         lastRequest = -100
         if scope then
@@ -196,7 +196,7 @@ local function whisperUnavailable(target)
     -- Read the current roster at send time: a cached reply can outlive its recipient.
     for i=1,GetNumGuildMembers() do
         local name,_,_,_,_,_,_,_,online=GetGuildRosterInfo(i)
-        if key(name)==k then return online==false or online==0 end
+        if key(name)==k then return online~=true and online~=1 end
     end
     return true
 end
@@ -210,22 +210,32 @@ local function cancelWhispers(target)
         end
     end
 end
+local function systemPlayer(message,format)
+ if type(format)~="string"then return end
+ local marker="\001"
+ local pattern=format:gsub("%%1%$s",marker):gsub("%%s",marker)
+ if not pattern:find(marker,1,true)then return end
+ pattern=pattern:gsub("([%^%$%(%)%%%.%[%]%*%+%-%?])","%%%1"):gsub(marker,"(.+)")
+ local name=message:match("^"..pattern.."$")
+ if name then
+  name=name:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r","")
+  name=name:gsub("|H[^|]*|h(.-)|h",function(display)return display:gsub("^%[",""):gsub("%]$","")end)
+ end
+ return name
+end
 function ForeverKoS.HandleOfflineSystemMessage(message)
-    if type(message)~="string" or (issecretvalue and issecretvalue(message)) then return end
-    local format=ERR_CHAT_PLAYER_NOT_FOUND_S
-    if type(format)~="string" then return end
-    local start,finish=format:find("%s",1,true)
-    if not start then return end
-    local function literal(s)return(s:gsub("([%^%$%(%)%%%.%[%]%*%+%-%?])","%%%1"))end
-    local name=message:match("^" .. literal(format:sub(1,start-1)) .. "(.+)" .. literal(format:sub(finish+1)) .. "$")
-    if not name then return end
-    local k=key(name)
-    -- Only act on our pending or just-sent addon whispers, never unrelated chat.
-    if lastWhisperTarget==k and lastWhisperTime and GetTime()-lastWhisperTime<=5 then cancelWhispers(name);return end
-    -- Also cancel work that has not reached the transport yet.
-    for _,item in ipairs(queue) do
-        if item[2]=="WHISPER" and key(item[3])==k then cancelWhispers(name);return end
-    end
+ if type(message)~="string"or(issecretvalue and issecretvalue(message))then return end
+ -- A real offline notification is authoritative even before the roster updates.
+ local name=systemPlayer(message,ERR_FRIEND_OFFLINE_S)or systemPlayer(message,ERR_GUILD_MEMBER_OFFLINE_S)
+ local k=name and key(name)
+ if k and roster[k]~=nil then cancelWhispers(name);return end
+ name=systemPlayer(message,ERR_CHAT_PLAYER_NOT_FOUND_S);k=name and key(name)
+ if not k then return end
+ -- Track each destination: another send must not erase an earlier failure.
+ if recentWhispers[k]and GetTime()-recentWhispers[k]<=20 then cancelWhispers(name);return end
+ for _,item in ipairs(queue)do
+  if item[2]=="WHISPER"and key(item[3])==k then cancelWhispers(name);return end
+ end
 end
 local function enqueue(msg, channel, target)
     if #msg>250 then return end
@@ -710,8 +720,11 @@ frame:SetScript("OnUpdate", function(_, delta)
         if item and db and C_ChatInfo then
             -- Recheck permissions at send time in case an officer was demoted.
             local cacheReply=item[2]=="WHISPER" and (item[1]:sub(1,2)=="C\t" or item[1]:sub(1,2)=="H\t" or item[1]:sub(1,2)=="U\t")
-            if item[1] == "Q" or item[1]=="P" or item[1]=="l" or item[1]:sub(1,2)=="K\t" or item[1]:sub(1,2)=="L\t" or item[1]:sub(1,2)=="N\t" or item[1]:sub(1,2)=="V\t" or item[1]:sub(1,2)=="J\t" or item[1]:sub(1,2)=="I\t" or item[1]:sub(1,2) == "S\t" or cacheReply or permitted(me) then
-                if item[2]=="WHISPER" then lastWhisperTarget=key(item[3]);lastWhisperTime=GetTime() end
+            if item[1] == "Q" or item[1]=="P" or item[1]=="l" or item[1]:sub(1,2)=="K\t" or item[1]:sub(1,2)=="L\t" or item[1]:sub(1,2)=="W\t" or item[1]:sub(1,2)=="N\t" or item[1]:sub(1,2)=="V\t" or item[1]:sub(1,2)=="J\t" or item[1]:sub(1,2)=="I\t" or item[1]:sub(1,2) == "S\t" or cacheReply or permitted(me) then
+                if item[2]=="WHISPER"then
+                    local stamp=GetTime();for target,sentAt in pairs(recentWhispers)do if stamp-sentAt>20 then recentWhispers[target]=nil end end
+                    recentWhispers[key(item[3])]=stamp
+                end
                 C_ChatInfo.SendAddonMessage(PREFIX, item[1], item[2], item[3])
                 if debugEnabled and item[1]:sub(1,2)=="S\t" then say("DEBUG sighting handed to guild transport; queued messages remaining: " .. #queue) end
             end

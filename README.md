@@ -20,11 +20,13 @@ All packages contain one standalone `InTheBinKoS` folder. No required addon depe
 
 - Guild list with search, pagination, newest-sighting sorting and saved spotter positions.
 - Officer-chat speakers and the guild master can edit and grant named characters editing access. Granted editors cannot grant further access.
-- Members get a compact read-only guild view and can report sightings automatically.
+- Members can view guild lists, submit requests with a reason and report sightings automatically.
 - Any online guild peer can serve its cached list; officers need not be online for list sync.
 - Fresh sightings generate private chat, sound and an aura event for participating guild members. Cached history stays silent.
 - Personal List tab with character-private same-faction reminders and party/raid warnings. These notes never sync.
-- Guild-logo window background and draggable minimap button.
+- Modern sidebar interface, animated ibis intro, nearby panel and draggable minimap button.
+- Officer Raid Teams imports from OXM, saved rosters, invitations, raid conversion and a Master Looter selection.
+- Tracked PvP kills, wins/losses and separate official World HKs, with available guild totals and roster tooltips.
 
 Open the window with the minimap button or `/kos`. Use `/kos test` for a private test notification. Editing privileges never determine whether you can report a sighting.
 
@@ -38,7 +40,11 @@ Import [the ForeverAuras string](docs/ForeverKoS-ForeverAura-import.txt) with `/
 
 Close WoW and back up your saved data before migration. The current folder and TOC are `InTheBinKoS/InTheBinKoS.toc`. If you already use that folder, replace its contents and retain your account's saved data. If upgrading from a full addon folder named `ForeverKoS`, do not run both full implementations simultaneously. With WoW closed, copy the account's `SavedVariables/ForeverKoS.lua` to `SavedVariables/InTheBinKoS.lua` if the destination does not already exist, then disable/remove the old full addon folder. If both saved files already exist, retain both backups and ask for a merge rather than overwriting either. Existing users with only the tiny legacy data loader can leave it installed temporarily; this clean release does not require it.
 
-Internal database names stay `ForeverKoSDB` and `ForeverKoSTestDB` for compatibility. Real saved lists and account files are not part of this repository. This release contains **no hard-coded character permission overrides**; the Decshock testing bypass is not included.
+Existing database names stay `ForeverKoSDB` and `ForeverKoSTestDB` for compatibility. Local saved raid teams use `InTheBinKoSRaidDB`. Real saved lists and account files are not part of this repository. Guild officer permissions and existing named administrator rules remain in place; no test-only permission bypass is included.
+
+## 0.7.0
+
+Existing guild data and the tracked-summary protocol are retained. Official World HK sharing requires the updated addon. Use `/koslegacy` for the previous interface, including separate private reminder sound and alert switches.
 
 ## Release status
 
