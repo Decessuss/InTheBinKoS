@@ -16,6 +16,20 @@ The release asset is named **InTheBinKoS-vVERSION-forever.zip**. TBC and Retail 
 
 All packages contain one standalone `InTheBinKoS` folder. No required addon dependency is included. WeakAuras/ForeverAuras is optional for the styled card; TomTom supplies waypoints on clients without native pin APIs.
 
+## 0.7.2 — Private guild test
+
+Removed the Raid Teams feature entirely, including its navigation, imports, invite/loot functions, permission checks, event listeners and saved-variable registration. KoS, guild synchronization and PvP behavior remain unchanged. The prior candidate and verified rollback remain available locally. This candidate has not been installed or tested in the live game.
+
+## 0.7.1 — Security candidate (private guild test)
+
+- Guild list, access, requests and sighting traffic use protocol prefix `ForeverKoS2`. Old protocol cannot mutate these features. The legacy prefix still carries presence/version discovery and existing PvP statistics, so combat record logic is unchanged. Update all guildmates together; old clients cannot see the new guild list traffic.
+- Live list changes, grants, moderation decisions and member requests bind the actor to the actual game sender and require current loaded roster permissions. Named grants remain officer-only and are capped at 32 active. A refreshed roster rejects former members. Direct edits limit revision jumps; deletion wins a same-revision conflict. Full deletion records are retained; old caches cannot overwrite a known record.
+- An ordinary guildmate may serve their accepted cached list when a newer client requests it. New entries from such a cache appear as **Unverified peer cache / no alerts** in the modern list, not active KoS rules. A current officer snapshot or live edit can confirm them. Existing pre-upgrade local entries are preserved and marked legacy rather than being represented as independently verified. A new member without an officer online sees provisional entries, not confirmed warnings. Officers can select and explicitly save a provisional entry after checking it. This is a deliberate trust/security trade-off, not cryptographic identity or guaranteed cache authenticity. Current officers remain trusted; no client can prove a relayed offline officer's original signature. Former guildmates retain local copies of data already received.
+- Local accepted-record audit retains up to 200 changes (including preceding rule details). Named grant/revoke and restore actions are recorded. Receive limits, request limits and retained list bounds prevent unbounded new data. No external log or backend.
+- An officer can use Settings > Guild Backup or `/kos backup` to export a copyable private guild-list snapshot, save/cycle up to five local snapshots, paste a snapshot, preview the number of edits and removals and explicitly confirm restore. A pre-restore snapshot is taken. Restore creates newer edit/deletion records, never rewinds the logical clock or replaces private notes, grants, sightings, PvP. `/kos audit` prints a private local view of recent events. Export only guild character and guild rules; keep copies private.
+- Queue transport pauses while the game reports an instance; resumes outside. A reported send failure has at most three additional attempts; periodic synchronization reconciles durable records. A submission to the addon API is NOT proof of peer delivery. API restrictions and delivery still require live guild tests. Old or missing nameplates don't imply safety.
+- Candidate only, not installed; live inspect backup UI, officer/member late join, demotion and member leave, mixed-version isolation, full purge/restore, competing edits, silent cache handling, instance transport and throttling before guild rollout. PvP counters were deliberately not modified in that pass.
+
 ## What it does
 
 - Guild list with search, pagination, newest-sighting sorting and saved spotter positions.
@@ -25,7 +39,6 @@ All packages contain one standalone `InTheBinKoS` folder. No required addon depe
 - Fresh sightings generate private chat, sound and an aura event for participating guild members. Cached history stays silent.
 - Personal List tab with character-private same-faction reminders and party/raid warnings. These notes never sync.
 - Modern sidebar interface, animated ibis intro, nearby panel and draggable minimap button.
-- Officer Raid Teams imports from OXM, saved rosters, invitations, raid conversion and a Master Looter selection.
 - Tracked PvP kills, wins/losses and separate official World HKs, with available guild totals and roster tooltips.
 
 Open the window with the minimap button or `/kos`. Use `/kos test` for a private test notification. Editing privileges never determine whether you can report a sighting.
@@ -40,7 +53,7 @@ Import [the ForeverAuras string](docs/ForeverKoS-ForeverAura-import.txt) with `/
 
 Close WoW and back up your saved data before migration. The current folder and TOC are `InTheBinKoS/InTheBinKoS.toc`. If you already use that folder, replace its contents and retain your account's saved data. If upgrading from a full addon folder named `ForeverKoS`, do not run both full implementations simultaneously. With WoW closed, copy the account's `SavedVariables/ForeverKoS.lua` to `SavedVariables/InTheBinKoS.lua` if the destination does not already exist, then disable/remove the old full addon folder. If both saved files already exist, retain both backups and ask for a merge rather than overwriting either. Existing users with only the tiny legacy data loader can leave it installed temporarily; this clean release does not require it.
 
-Existing database names stay `ForeverKoSDB` and `ForeverKoSTestDB` for compatibility. Local saved raid teams use `InTheBinKoSRaidDB`. Real saved lists and account files are not part of this repository. Guild officer permissions and existing named administrator rules remain in place; no test-only permission bypass is included.
+Existing database names stay `ForeverKoSDB` and `ForeverKoSTestDB` for compatibility. Real saved lists and account files are not part of this repository. Guild officer permissions and existing named administrator rules remain in place; no test-only permission bypass is included.
 
 ## 0.7.0
 

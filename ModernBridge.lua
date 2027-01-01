@@ -51,9 +51,16 @@ function bridge.Rows(page,mode)
      elseif type(api.GetGuildSighting)=="function"then s=api.GetGuildSighting(r.name)end
     elseif page~="Personal List"and type(api.GetSighting)=="function"then s=api.GetSighting(r.name)end
     if type(s)~="table"then s=nil end
-    result[#result+1]={name=r.name,reason=text(r.reason),guild=guild,class=not guild and s and text(s.classToken)or nil,level=not guild and s and type(s.level)=="number"and s.level or nil,
+    result[#result+1]={name=r.name,reason=text(r.reason),trust=r.trust,guild=guild,class=not guild and s and text(s.classToken)or nil,level=not guild and s and type(s.level)=="number"and s.level or nil,
      zone=s and mapID(s.map)and type(api.SightingZone)=="function"and api.SightingZone and api.SightingZone(s)or(page=="Personal List"and"Private entry"or"Not seen yet"),
      age=s and number(s.stamp)>0 and type(api.SightingAge)=="function"and api.SightingAge({stamp=number(s.stamp)})or"",spotter=s and text(s.spotter)or(page=="Personal List"and"Only you"or""),stamp=s and number(s.stamp)or 0}
+   end
+  end
+  if page~="Personal List" and api.Security then
+   for k,r in pairs(api.Security.Provisional(db,page=="KoS Guilds" and "guildTargets" or "records"))do
+    if valid(r) and not r.deleted and not records[k] then
+     result[#result+1]={name=r.name,reason=text(r.reason),guild=page=="KoS Guilds",trust="provisional",zone="Unverified peer cache",age="",spotter=text(r.source,"Unknown source"),stamp=0}
+    end
    end
   end
   table.sort(result,function(a,b)if a.stamp~=b.stamp then return a.stamp>b.stamp end;return a.name<b.name end)
@@ -78,7 +85,7 @@ function bridge.Rows(page,mode)
  elseif page=="Users & Access" and bridge.CanManageAccess() and type(api.GetAddonUsers)=="function"then
   for _,r in ipairs(list(api.GetAddonUsers()))do
    if valid(r)then
-   result[#result+1]={name=r.name,reason=text(r.rank,"Unknown rank"),rank=text(r.rank,"Unknown rank"),zone=text(r.version,"Not detected"),age=text(r.detail):match("Online$")and"Online"or(text(r.detail):match("Offline$")and"Offline"or""),spotter=text(r.access,"Member"),access=text(r.access,"Member"),delivery=type(r.delivery)=="table"and text(r.delivery.status)or""}
+   result[#result+1]={name=r.name,reason=text(r.rank,"Unknown rank"),rank=text(r.rank,"Unknown rank"),zone=text(r.version,"Not detected")..(r.protocolOutdated and " (old protocol)" or ""),age=text(r.detail):match("Online$")and"Online"or(text(r.detail):match("Offline$")and"Offline"or""),spotter=text(r.access,"Member"),access=text(r.access,"Member"),delivery=type(r.delivery)=="table"and text(r.delivery.status)or""}
   end
    end
  elseif page=="Requests" and type(api.GetRequests)=="function"then

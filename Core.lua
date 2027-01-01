@@ -1,5 +1,5 @@
 -- Shared guild list. Only current officer-chat speakers may publish records.
-local PREFIX = "ForeverKoS1"
+local PREFIX,LEGACY_PREFIX = "ForeverKoS2","ForeverKoS1"
 local frame = CreateFrame("Frame")
 local guild, db, me
 local roster, queue, requests, seen = {}, {}, {}, {}
@@ -7,6 +7,7 @@ local rosterGUIDs={}
 local queuedMessages={}
 local unavailableWhispers={}
 local recentWhispers={}
+local receiveBudget={}
 local accessDelivery={}
 local announced={}
 local announcedGuilds={}
@@ -15,7 +16,7 @@ local localGuildSoundTimes={}
 local debugEnabled=false
 local accessDebug=false
 local debugSeen={}
-local elapsed, refresh, lastRequest = 0, 0, -100
+local elapsed, refresh, lastRequest,lastQueryQueued = 0, 0, -1000000,-1000000
 ForeverKoS = {}
 local function say(s) print("|cffff5555<in the bin> KoS List:|r " .. s) end
 local function clean(s) return (tostring(s or ""):gsub("[%c|]", " ")) end
@@ -158,10 +159,11 @@ local function rebuild()
         guild, db = scope, nil
         queue, seen, requests = {}, {}, {}
         queuedMessages={};unavailableWhispers={};recentWhispers={}
-        announced={};announcedGuilds={};localSoundTimes={};localGuildSoundTimes={};accessDelivery={}
-        lastRequest = -100
+        announced={};announcedGuilds={};localSoundTimes={};localGuildSoundTimes={};accessDelivery={};receiveBudget={}
+        lastRequest,lastQueryQueued = -1000000,-1000000
         if scope then
             db=migrateGuild(scope)
+            if ForeverKoS.Security then ForeverKoS.Security.Migrate(db) end
         end
     end
     roster,rosterGUIDs = {},{}
@@ -171,23 +173,19 @@ local function rebuild()
         local k=key(n)
         if k then roster[k]=rank;rosterGUIDs[k]=guid end
     end
+    if db and ForeverKoS.Security and ForeverKoS.Security.CanRestore(db) and #ForeverKoS.Security.State(db).backups==0 then ForeverKoS.Security.Backup(db) end
 end
 local function encode(s) return (s:gsub("([^%w%-%. ])", function(c) return string.format("%%%02X", string.byte(c)) end)) end
 local function decode(s) return (s:gsub("%%(%x%x)", function(c) return string.char(tonumber(c,16)) end)) end
 local function pack(r)
     return table.concat({"R", r.rev, encode(r.editor), r.deleted and "1" or "0", encode(r.name), encode(r.reason)}, "\t")
 end
-local function merge(r)
+local function merge(r,source,actor)
     if not db then return end
     r.name=full(r.name);r.editor=full(r.editor)
     local k = key(r.name)
     if not k or not r.editor then return end
-    local old = db.records[k]
-    db.clock = math.max(db.clock, r.rev)
-    if not old or r.rev > old.rev or (r.rev == old.rev and r.editor > old.editor) then
-        db.records[k] = r
-        return true
-    end
+    return ForeverKoS.Security.Merge(db,"records",k,r,source or "local",actor or me)
 end
 local function whisperUnavailable(target)
     local k=key(target)
@@ -237,6 +235,9 @@ function ForeverKoS.HandleOfflineSystemMessage(message)
   if item[2]=="WHISPER"and key(item[3])==k then cancelWhispers(name);return end
  end
 end
+local function isLegacyReadOnly(msg)
+    return msg=="P" or msg=="l" or msg:sub(1,2)=="V\t" or msg:sub(1,2)=="K\t" or msg:sub(1,2)=="L\t" or msg:sub(1,2)=="W\t"
+end
 local function enqueue(msg, channel, target)
     if #msg>250 then return end
     channel=channel or "GUILD"
@@ -245,23 +246,30 @@ local function enqueue(msg, channel, target)
     local live=channel=="GUILD" and code=="S\t"
     local classInfo=channel=="GUILD" and code=="I\t"
     local identity=live and (msg:match("^S\t[^\t]+\t([^\t]+)") or msg) or msg
+    local wirePrefix=isLegacyReadOnly(msg) and LEGACY_PREFIX or PREFIX
     local id=channel .. "\001" .. (target or "") .. "\001" .. (live and "sighting:" or "") .. identity
     local pending=queuedMessages[id]
     if pending then
         if live then pending[1]=msg;pending[5]=GetTime() end
         return
     end
-    local bulk=channel=="WHISPER" and (code=="C\t" or code=="H\t" or code=="U\t" or code=="N\t" or code=="D\t")
+    local bulk=channel=="WHISPER" and (code=="C\t" or code=="H\t" or code=="U\t" or code=="g\t" or code=="d\t" or code=="N\t" or code=="D\t")
     local priority=(live or classInfo) and 0 or (bulk and 2 or 1)
     if #queue>=5000 then
         if not live and not classInfo then return end
         -- Fresh sightings must still fit when history has filled the queue.
         local dropped=table.remove(queue,#queue);queuedMessages[dropped[6]]=nil
     end
-    local item={msg,channel,target,priority,GetTime(),id}
+    local item={msg,channel,target,priority,GetTime(),id,wirePrefix,0}
     queue[#queue+1]=item;queuedMessages[id]=item
 end
+local function transportBlocked()
+    if type(IsInInstance)~="function" then return false end
+    local ok,inside=pcall(IsInInstance)
+    return not ok or inside==true
+end
 local function nextMessage()
+    if transportBlocked() then return end
     while #queue>0 do
         local index=1
         for i=2,#queue do if queue[i][4]<queue[index][4] then index=i end end
@@ -277,17 +285,22 @@ local function pendingSnapshot(target)
     end
     return false
 end
-local function packGrant(r)
-    return table.concat({"G",r.rev,encode(r.editor),r.deleted and "1" or "0",encode(r.name)},"\t")
+local function packGrant(r,cached)
+    return table.concat({cached and "g" or "G",r.rev,encode(r.editor),r.deleted and "1" or "0",encode(r.name)},"\t")
 end
 local function mergeGrant(r)
     db.grants=db.grants or {}
     r.name=full(r.name);r.editor=full(r.editor)
     local k=key(r.name)
     if not k or not r.editor then return end
+    if not ForeverKoS.Security.GrantCapacity(db,k,r.deleted) then return end
+    if not r.deleted and roster[k]==nil then return end
     local old=db.grants[k]
-    db.clock=math.max(db.clock,r.rev)
-    if not old or r.rev>old.rev or (r.rev==old.rev and r.editor>old.editor) then db.grants[k]=r end
+    if not old or r.rev>old.rev or (r.rev==old.rev and ((r.deleted and not old.deleted) or (r.deleted==old.deleted and r.editor>old.editor))) then
+        db.grants[k]=r;db.clock=math.max(db.clock,r.rev)
+        if ForeverKoS.Security then ForeverKoS.Security.Audit(db,r.deleted and "revoke" or "grant","grants",r.name,r.editor) end
+        return true
+    end
 end
 function ForeverKoS.CanAdminGuildAccess() return db~=nil and isOfficer(me) end
 function ForeverKoS.CanManageAccess() return ForeverKoS.CanAdminGuildAccess() end
@@ -301,7 +314,8 @@ function ForeverKoS.SetEditor(name,enabled)
     local r={name=name,editor=me,rev=db.clock+1,deleted=not enabled}
     local message=packGrant(r)
     if #message>250 then say("Character name is too long to sync."); return end
-    mergeGrant(r); accessDelivery[key(name)]={rev=r.rev,status="Waiting for recipient addon"};enqueue(message)
+    if db.clock>=999999999999 then say("Logical revision limit reached.");return end
+    if not mergeGrant(r) then say("Grant refused: check named delegate capacity.");return end; accessDelivery[key(name)]={rev=r.rev,status="Waiting for recipient addon"};enqueue(message)
     say((enabled and "Queued list-editing grant for " or "Queued named-access revocation for ") .. displayName(name)
         .. (not enabled and ". Guild officer permissions still apply." or "."))
 end
@@ -309,25 +323,27 @@ local function publish(target)
     if not db or (not target and not permitted(me)) then return end
     -- Access records require a real officer sender; ordinary peer caches cannot confer permissions.
     if isOfficer(me) then
-        for _,r in pairs(db.grants or {}) do enqueue(packGrant(r),target and "WHISPER" or "GUILD",target) end
+        for _,r in pairs(db.grants or {}) do if target then enqueue(packGrant(r,true),"WHISPER",target) end end
     end
     for _, r in pairs(db.records) do
         local message=pack(r)
         -- Requested peer snapshots are explicitly distinct from officer edits.
-        if target then message="C" .. message:sub(2) end
-        enqueue(message, target and "WHISPER" or "GUILD", target)
+        -- A current officer's explicit publish attests only existing accepted
+        -- entries; cached author identity remains history, not the wire actor.
+        if target then enqueue("C" .. message:sub(2),"WHISPER",target)
+        elseif isOfficer(me) then enqueue("B" .. message:sub(2)) end
     end
     if ForeverKoS.PublishGuildTargets then ForeverKoS.PublishGuildTargets(target) end
     if ForeverKoS.PublishSightings then ForeverKoS.PublishSightings(target) end
     if ForeverKoS.PublishRequests then ForeverKoS.PublishRequests(target) end
 end
 local function request()
-    if not db or GetTime() - lastRequest < 30 then return end
-    lastRequest = GetTime()
+    if not db or GetTime() - lastQueryQueued < 30 then return end
+    lastQueryQueued = GetTime()
     enqueue("Q")
 end
 local function receive(prefix, message, channel, sender)
-    if prefix ~= PREFIX or not db or type(message) ~= "string" or #message > 250 then return end
+    if (prefix~=PREFIX and prefix~=LEGACY_PREFIX) or not db or type(message)~="string" or #message>250 then return end
     if channel ~= "GUILD" and channel ~= "WHISPER" then return end
     local senderKey = key(sender)
     if message:sub(1,2)=="G\t" then
@@ -335,10 +351,16 @@ local function receive(prefix, message, channel, sender)
             .. "]; roster rank=" .. tostring(senderKey and roster[senderKey]) .. "; self=[" .. tostring(me) .. "]")
     end
     if not senderKey or roster[senderKey] == nil or senderKey == key(me) then return end
+    -- Protocol v1 remains for presence and read-only PvP statistics only.
+    -- It cannot affect list rules, permissions, requests or sighting history.
+    if prefix==LEGACY_PREFIX and not isLegacyReadOnly(message) then return end
+    local stamp=GetTime();local budget=receiveBudget[senderKey]
+    if not budget or stamp-budget.start>=10 then budget={start=stamp,count=0};receiveBudget[senderKey]=budget end
+    budget.count=budget.count+1;if budget.count>120 then return end
     if ForeverKoS.ReceivePvPStats and ForeverKoS.ReceivePvPStats(message,sender) then return end
-    if ForeverKoS.ReceiveRequest and ForeverKoS.ReceiveRequest(message,sender,channel,isOfficer(sender)) then return end
+    if ForeverKoS.ReceiveRequest and ForeverKoS.ReceiveRequest(message,sender,channel,isOfficer(sender),GetTime()-lastRequest<=1200) then return end
     if ForeverKoS.ReceivePresence and ForeverKoS.ReceivePresence(message,sender,channel) then return end
-    if ForeverKoS.ReceiveGuildTarget and ForeverKoS.ReceiveGuildTarget(message,sender,channel,permitted(sender),GetTime()-lastRequest<=1200) then return end
+    if ForeverKoS.ReceiveGuildTarget and ForeverKoS.ReceiveGuildTarget(message,sender,channel,permitted(sender),GetTime()-lastRequest<=1200,isOfficer(sender)) then return end
     if message:sub(1,2)=="J\t" then
         local revision,result=message:match("^J\t(%d+)\t([AR])$")
         local pending=accessDelivery[senderKey]
@@ -355,12 +377,15 @@ local function receive(prefix, message, channel, sender)
         end
         return
     end
-    if message:sub(1,2)=="G\t" then
-        local revision,editor,deleted,name=message:match("^G\t(%d+)\t([^\t]+)\t([01])\t([^\t]+)$")
+    if message:sub(1,2)=="G\t" or message:sub(1,2)=="g\t" then
+        local cached=message:sub(1,2)=="g\t"
+        if cached and (channel~="WHISPER" or GetTime()-lastRequest>1200) then return end
+        if not cached and channel~="GUILD" then return end
+        local revision,editor,deleted,name=message:match("^[Gg]\t(%d+)\t([^\t]+)\t([01])\t([^\t]+)$")
         revision=tonumber(revision)
         if not revision or revision>1000000000000 then return end
         editor,name=full(decode(editor)),full(decode(name))
-        if not full(editor) or not full(name) then return end
+        if not full(editor) or not full(name) or (not cached and (key(editor)~=senderKey or revision>(db.clock or 0)+10000)) then return end
         if not isOfficer(sender) then
             accessTrace("Grant rejected: sender officer permission unavailable.")
             if key(name)==key(me) then enqueue("J\t" .. revision .. "\tR","WHISPER",sender) end
@@ -399,28 +424,36 @@ local function receive(prefix, message, channel, sender)
         end
         return
     end
-    local cached=message:sub(1,2)=="C\t"
-    if cached then
+    local broadcastCache=message:sub(1,2)=="B\t"
+    local cached=message:sub(1,2)=="C\t" or broadcastCache
+    if broadcastCache then
+        if channel~="GUILD" or not isOfficer(sender) then return end
+        message="R" .. message:sub(2)
+    elseif cached then
         if channel~="WHISPER" or GetTime()-lastRequest>1200 then return end
         message="R" .. message:sub(2)
-    elseif not permitted(sender) then return end
+    elseif channel~="GUILD" or not permitted(sender) then return end
     local v, editor, deleted, name, reason = message:match("^R\t(%d+)\t([^\t]+)\t([01])\t([^\t]+)\t([^\t]*)$")
     v = tonumber(v)
     if not v or v > 1000000000000 then return end
     editor, name, reason = decode(editor), decode(name), decode(reason)
     if not full(editor) or not full(name) or #reason > 60 or reason:find("[%c|]") then return end
-    merge({rev=v, editor=editor, deleted=deleted=="1", name=name, reason=reason})
+    if not cached and key(editor)~=senderKey then return end
+    local source=cached and (isOfficer(sender) and "officer-cache" or "peer") or "direct"
+    merge({rev=v,editor=editor,deleted=deleted=="1",name=name,reason=reason},source,sender)
 end
 local function edit(name, reason, deleted)
     if not db or not permitted(me) then say("Editing requires current officer-chat speak permission and a loaded guild roster."); return end
     name = full(name)
     if not name then say("Use the full first and last character name."); return end
+    if not ForeverKoS.Security.HasCapacity(db,"records",key(name)) then say("List record limit reached.");return false end
     -- Bound encoded record size, including multibyte names. Never save unsyncable edits.
+    if db.clock>=999999999999 then say("Logical revision limit reached.");return false end
     local r = {rev=db.clock+1, editor=me, name=name, reason=clean(reason):sub(1,60), deleted=deleted}
     if #pack(r) > 250 then say("Name/reason too long to sync; use a shorter reason."); return end
-    merge(r)
+    if not merge(r,"local",me) then return false end
     enqueue(pack(r))
-    say((deleted and "Removed " or "Added ") .. displayName(name) .. ".")
+    say((deleted and "Removed " or "Added ") .. displayName(name) .. ".");return true
 end
 function ForeverKoS.PlaySightingSound()
     if type(PlaySoundFile)=="function" then
@@ -624,7 +657,8 @@ function ForeverKoS.QueueSighting(message, target)
     if GetGuildInfo("player") then enqueue(message, target and "WHISPER" or "GUILD", target) end
 end
 function ForeverKoS.Edit(name, reason, deleted) edit(name, reason, deleted) end
-function ForeverKoS.EditSharedCharacter(name,reason) edit(name,reason,false) end
+function ForeverKoS.EditSharedCharacter(name,reason) return edit(name,reason,false) end
+function ForeverKoS.EditSharedCharacterRecord(name,reason,deleted) return edit(name,reason,deleted) end
 function ForeverKoS.AddTarget(reason)
     if not UnitIsPlayer("target") then say("Target a player first."); return end
     edit(unitName("target"), reason or "", false)
@@ -686,7 +720,7 @@ SlashCmdList.FOREVERKOS = function(input)
         say("Permissions: native officer=" .. tostring(nativeOfficer()) .. "; roster rank=" .. tostring(roster[key(me)])
             .. "; rank order=" .. tostring(order) .. "; officer-chat speak=" .. tostring(flags and flags[4]))
     else
-        say("/kos add [Name|target] [reason] (quote names with spaces); /kos remove [Name|target]; /kos list; /kos sync; /kos publish; /kos test; /kos status; /kos sound on|off; /kos alerts on|off")
+        say("/kos add [Name|target] [reason] (quote names with spaces); /kos remove [Name|target]; /kos list; /kos sync; /kos publish; /kos test; /kos status; /kos sound on|off; /kos alerts on|off; /kos backup (officers)")
     end
 end
 frame:SetScript("OnEvent", function(_, event, ...)
@@ -695,7 +729,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
         if ... ~= "InTheBinKoS" and ... ~= "ForeverKoS" then return end
         ForeverKoSDB = ForeverKoSDB or {guilds={}}
         ForeverKoSDB.guilds = ForeverKoSDB.guilds or {}
-        if C_ChatInfo then C_ChatInfo.RegisterAddonMessagePrefix(PREFIX) end
+        if C_ChatInfo then C_ChatInfo.RegisterAddonMessagePrefix(PREFIX);C_ChatInfo.RegisterAddonMessagePrefix(LEGACY_PREFIX) end
     elseif event == "PLAYER_LOGIN" or event == "PLAYER_GUILD_UPDATE" or event == "GUILD_ROSTER_UPDATE" or event == "GUILD_RANKS_UPDATE" then
         rebuild()
         if event ~= "GUILD_ROSTER_UPDATE" and C_GuildInfo and C_GuildInfo.GuildRoster then C_GuildInfo.GuildRoster() end
@@ -718,15 +752,25 @@ frame:SetScript("OnUpdate", function(_, delta)
         if UnitExists("mouseover") then guardedCheck("mouseover") end
         local item = nextMessage()
         if item and db and C_ChatInfo then
+            local opcode=item[1]:sub(1,2)
+            local officerOnly=opcode=="G\t" or opcode=="g\t" or opcode=="D\t" or opcode=="d\t" or opcode=="B\t" or opcode=="b\t"
             -- Recheck permissions at send time in case an officer was demoted.
-            local cacheReply=item[2]=="WHISPER" and (item[1]:sub(1,2)=="C\t" or item[1]:sub(1,2)=="H\t" or item[1]:sub(1,2)=="U\t")
-            if item[1] == "Q" or item[1]=="P" or item[1]=="l" or item[1]:sub(1,2)=="K\t" or item[1]:sub(1,2)=="L\t" or item[1]:sub(1,2)=="W\t" or item[1]:sub(1,2)=="N\t" or item[1]:sub(1,2)=="V\t" or item[1]:sub(1,2)=="J\t" or item[1]:sub(1,2)=="I\t" or item[1]:sub(1,2) == "S\t" or cacheReply or permitted(me) then
+            local cacheReply=item[2]=="WHISPER" and (item[1]:sub(1,2)=="C\t" or item[1]:sub(1,2)=="H\t" or item[1]:sub(1,2)=="U\t" or item[1]:sub(1,2)=="g\t" or item[1]:sub(1,2)=="d\t")
+            if (not officerOnly or isOfficer(me)) and (item[1] == "Q" or item[1]=="P" or item[1]=="l" or item[1]:sub(1,2)=="K\t" or item[1]:sub(1,2)=="L\t" or item[1]:sub(1,2)=="W\t" or item[1]:sub(1,2)=="N\t" or item[1]:sub(1,2)=="V\t" or item[1]:sub(1,2)=="J\t" or item[1]:sub(1,2)=="I\t" or item[1]:sub(1,2) == "S\t" or (cacheReply and ((item[1]:sub(1,2)~="g\t" and item[1]:sub(1,2)~="d\t") or isOfficer(me))) or permitted(me)) then
                 if item[2]=="WHISPER"then
                     local stamp=GetTime();for target,sentAt in pairs(recentWhispers)do if stamp-sentAt>20 then recentWhispers[target]=nil end end
                     recentWhispers[key(item[3])]=stamp
                 end
-                C_ChatInfo.SendAddonMessage(PREFIX, item[1], item[2], item[3])
-                if debugEnabled and item[1]:sub(1,2)=="S\t" then say("DEBUG sighting handed to guild transport; queued messages remaining: " .. #queue) end
+                -- The client may refuse restricted transport or drop a message.
+                -- Retry bounded durable messages; periodic sync reconciles later.
+                local ok,result=pcall(C_ChatInfo.SendAddonMessage,item[7] or PREFIX,item[1],item[2],item[3])
+                local successCode=Enum and Enum.SendAddonMessageResult and Enum.SendAddonMessageResult.Success
+                local failed=not ok or result==false or (successCode~=nil and result~=nil and result~=true and result~=successCode)
+                if not failed and item[1]=="Q" then lastRequest=GetTime() end
+                if failed and item[4]~=0 and item[8]<3 then
+                    item[8]=item[8]+1;queue[#queue+1]=item;queuedMessages[item[6]]=item
+                end
+                if debugEnabled and not failed and item[1]:sub(1,2)=="S\t" then say("DEBUG sighting handed to guild transport; queued messages remaining: " .. #queue) end
             end
         end
     end

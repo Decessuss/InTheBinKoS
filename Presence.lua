@@ -88,12 +88,14 @@ function api.GetAddonUsers()
             local info=users[api.NameKey(name)]
             if api.NameKey(name)==api.NameKey(me) then info={version=version(),stamp=GetTime()} end
             local detected=info and GetTime()-info.stamp<=660
+            local a,b,c;if detected then a,b,c=info.version:match("^(%d+)%.(%d+)%.(%d+)")end
+            local outdated=detected and a and (tonumber(a)*1000000+tonumber(b)*1000+tonumber(c)<7001)
             local access=api.SharedAccessLabel(name)
             if (editorsOnly and access~="Member") or (not editorsOnly and detected) then rows[#rows+1]={name=name,editor=name,version=detected and info.version or nil,
                 reason="KoS editing: " .. (access~="Member" and ("YES — " .. access) or "NO"),
                 detail=(detected and ("Addon " .. info.version) or "Addon not detected") .. ((online==true or online==1) and " — Online" or " — Offline"),
                 delivery=api.GetGrantDelivery(name),
-                presence=true,rank=rank,detected=not not detected,access=access} end
+                presence=true,rank=rank,detected=not not detected,access=access,protocolOutdated=not not outdated} end
         end
     end
     table.sort(rows,function(a,b)

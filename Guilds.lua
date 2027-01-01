@@ -18,43 +18,49 @@ end
 local function encode(s) return (s:gsub("([^%w%-%. ])",function(c) return string.format("%%%02X",string.byte(c)) end)) end
 local function decode(s) return (s:gsub("%%(%x%x)",function(c)return string.char(tonumber(c,16))end)) end
 local function pack(r,cached)
-    return table.concat({cached and "U" or "T",r.rev,encode(r.editor),r.deleted and "1" or "0",encode(r.name),encode(r.reason)},"\t")
+    return table.concat({cached=="broadcast" and "b" or cached and "U" or "T",r.rev,encode(r.editor),r.deleted and "1" or "0",encode(r.name),encode(r.reason)},"\t")
 end
-local function merge(db,r)
-    local k=key(r.name);local old=db.guildTargets[k]
-    db.clock=math.max(db.clock,r.rev)
-    if not old or r.rev>old.rev or (r.rev==old.rev and r.editor>old.editor) then db.guildTargets[k]=r end
+local function merge(db,r,source,actor)
+    return api.Security.Merge(db,"guildTargets",key(r.name),r,source or "local",actor or r.editor)
 end
 function api.EditGuildTarget(name,reason,deleted)
     local db,me=data()
     if not db or not api.CanEditShared() then say("Guild KoS editing requires officer or granted editor access.");return end
     name=normalize(name)
     if not name then say("Enter the full enemy guild name.");return end
+    if not api.Security.HasCapacity(db,"guildTargets",key(name)) then say("Guild record limit reached.");return false end
     local r={name=name,reason=tostring(reason or ""):gsub("[%c|]"," "):sub(1,60),deleted=not not deleted,editor=me,rev=db.clock+1,kind="guild"}
     local message=pack(r)
     if #message>250 then say("Guild name/reason too long to sync.");return end
-    merge(db,r);api.QueueGuildTarget(message)
-    say((deleted and "Removed guild <" or "Added guild <") .. name .. ">.")
+    if not merge(db,r,"local",me) then return false end;api.QueueGuildTarget(message)
+    say((deleted and "Removed guild <" or "Added guild <") .. name .. ">.");return true
 end
-function api.ReceiveGuildTarget(message,sender,channel,canEdit,recentRequest)
+function api.ReceiveGuildTarget(message,sender,channel,canEdit,recentRequest,isOfficer)
     local opcode=message:sub(1,2)
-    if opcode~="T\t" and opcode~="U\t" then return false end
-    if opcode=="U\t" then
+    if opcode~="T\t" and opcode~="U\t" and opcode~="b\t" then return false end
+    if opcode=="b\t" then
+        if channel~="GUILD" or not isOfficer then return true end
+    elseif opcode=="U\t" then
         if channel~="WHISPER" or not recentRequest then return true end
-    elseif not canEdit then return true end
-    local revision,editor,deleted,name,reason=message:match("^[TU]\t(%d+)\t([^\t]+)\t([01])\t([^\t]+)\t([^\t]*)$")
+    elseif channel~="GUILD" or not canEdit then return true end
+    local revision,editor,deleted,name,reason=message:match("^[TUb]\t(%d+)\t([^\t]+)\t([01])\t([^\t]+)\t([^\t]*)$")
     revision=tonumber(revision)
     if not revision or revision>1000000000000 then return true end
     editor,name,reason=decode(editor),decode(name),decode(reason)
     name=normalize(name)
     if not api.NormalizeName(editor) or not name or #reason>60 or reason:find("[%c|]") then return true end
+    if opcode=="T\t" and api.NameKey(editor)~=api.NameKey(sender) then return true end
     local db=data()
-    if db then merge(db,{rev=revision,editor=editor,deleted=deleted=="1",name=name,reason=reason,kind="guild"}) end
+    local source=(opcode=="U\t" or opcode=="b\t") and (isOfficer and "officer-cache" or "peer") or "direct"
+    if db then merge(db,{rev=revision,editor=editor,deleted=deleted=="1",name=name,reason=reason,kind="guild"},source,sender) end
     return true
 end
 function api.PublishGuildTargets(target)
     local db=data();if not db then return end
-    for _,r in pairs(db.guildTargets) do api.QueueGuildTarget(pack(r,target~=nil),target) end
+    for _,r in pairs(db.guildTargets) do
+        if target then api.QueueGuildTarget(pack(r,true),target)
+        elseif api.CanAdminGuildAccess() then api.QueueGuildTarget(pack(r,"broadcast")) end
+    end
 end
 local playerMatch=api.MatchRecord
 function api.MatchRecord(name,guildName)

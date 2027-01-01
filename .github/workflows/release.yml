@@ -28,7 +28,7 @@ jobs:
       - run: python scripts/package.py
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && github.ref != 'refs/tags/v0.7.2'
     needs: validate
     runs-on: ubuntu-latest
     permissions:
@@ -59,7 +59,7 @@ jobs:
 
   curseforge:
     name: Upload CurseForge release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && github.ref != 'refs/tags/v0.7.2'
     needs: validate
     runs-on: ubuntu-latest
     concurrency:

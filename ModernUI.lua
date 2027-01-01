@@ -4,7 +4,6 @@ local W,H=1080,700
 local window,content,settings,detail,search,status,title,subtitle,primary,countLabel,pager,sortButton,roleButton
 local liveView=true
 local searchBox,modeButton,identityLabel
-local raidPage
 local editorShield
 local settingPainters={}
 local refreshSettings=function()end
@@ -17,7 +16,6 @@ local palette={text={.89,.88,.84},muted={.70,.69,.65},orange={1,.51,.16}}
 local descriptions={
  ["Guild List"]="Guild targets and their latest sightings.",["Personal List"]="People you would rather not group with. Visible only to you.",
  ["KoS Guilds"]="Guilds whose members are on KoS.",["Users & Access"]="Guild members with the addon and permission to edit the list.",
- ["Raid Teams"]="Import OXM names, invite your team and choose a Master Looter.",
  ["Requests"]="Suggest a target with a reason, or review incoming requests.",["PvP"]="Open-world kills, losses and guild records.",["Settings"]="Sound, alerts, nearby panel and tooltip settings."
 }
 local function prefs()return InTheBinKoSModernActions.Options end
@@ -104,6 +102,8 @@ local function updateDetails(r)
  end
  detail.name:SetText(r.name);detail.name:SetTextColor(colorFor(r))
  detail.meta:SetText(active=="Requests"and("Request: "..(r.status or "Pending"))or r.guild and "Guild target"or(active=="Users & Access"and("Rank: "..r.rank))or(r.level and("Level "..r.level.." / "..(r.class or "Player"):lower()))or(active=="PvP"and"World PvP record"or(active=="Personal List"and"Private avoid entry"or"Player target")))
+ if r.trust=="provisional" then detail.meta:SetText("Unverified cache / no alerts")
+ elseif r.trust=="legacy" then detail.meta:SetText("Existing local record (legacy)") end
  detail.meta:SetTextColor(statusColor(active=="Requests"and r.status))
  detail.reason:SetText(active=="Users & Access"and r.access or(r.reason or ""))
  detail.section:SetText(active=="PvP"and"PVP RECORD"or active=="Requests"and"REQUESTED BY"or(active=="Users & Access"and"ADDON"or active=="Personal List"and"VISIBILITY"or"LAST SEEN"))
@@ -140,7 +140,6 @@ end
 refresh=function(keepSelection)
  if active=="PvP"and ForeverKoS.WorldPvPTotalsText then subtitle:SetText(ForeverKoS.WorldPvPTotalsText())end
  if active=="PvP"and content and content.headings then content.headings[3]:SetText(pvpMode=="Guild"and"WORLD HKs / UPDATE"or"LAST UPDATE")end
- if active=="Raid Teams"then if InTheBinKoSRaidUI then InTheBinKoSRaidUI.Refresh()end;return end
  if primary then
   primary:SetShown(active=="Guild List"or active=="Personal List"or(active=="KoS Guilds"and canEdit())or active=="Requests"or active=="Users & Access")
   primary.label:SetText(active=="Users & Access"and(type(ForeverKoS.AccessFilterIsEditors)=="function"and ForeverKoS.AccessFilterIsEditors()and"Show addon users"or"Show list editors")or((active=="Requests"or(active=="Guild List"and not InTheBinKoSModernActions.CanEdit("Guild List")))and"Request entry"or"Add entry"))
@@ -241,18 +240,17 @@ openEditor=function(record)
  end)
 end
 selectPage=function(name)
- if name=="Raid Teams"and not(InTheBinKoSRaid and InTheBinKoSRaid.Allowed())then return false end
  if liveView and name=="Users & Access"and not InTheBinKoSModernBridge.CanManageAccess()then return false end
  if not liveView and name=="Users & Access"and not officer then return false end
  if not descriptions[name]then return false end
  closeEditor();if GameTooltip then GameTooltip:Hide()end
  active=name;query="";page=1;selected=nil;sortBy=(name=="Users & Access"or name=="Personal List")and"name"or"recent"
  search:ClearFocus();search:SetText("")
- local usesSearch=name~="PvP"and name~="Settings"and name~="Raid Teams"
+ local usesSearch=name~="PvP"and name~="Settings"
  searchBox:SetShown(usesSearch);search:SetShown(usesSearch)
  search:EnableMouse(usesSearch);search:EnableKeyboard(usesSearch)
  sortButton:SetShown(usesSearch)
- status:SetShown(name~="Raid Teams")
+ status:Show()
  note("")
  if name=="Guild List"or name=="KoS Guilds"then note("Last seen shows the spotter's recorded location.")
  elseif name=="Personal List"then note("Your personal notes are visible only to you.")end
@@ -263,8 +261,7 @@ selectPage=function(name)
   b:SetBackdropColor(labelName==name and .17 or .043,labelName==name and .105 or .043,labelName==name and .055 or .044,1)
   b.label:SetTextColor(unpack(labelName==name and palette.orange or {.66,.65,.61}))
  end
- content:SetShown(name~="Settings"and name~="Raid Teams");settings:SetShown(name=="Settings")
- if raidPage then raidPage:SetShown(name=="Raid Teams")end
+ content:SetShown(name~="Settings");settings:SetShown(name=="Settings")
  content.pvpTabs:SetShown(name=="PvP")
  sortButton.label:SetText(sortBy=="name"and"Sort: Name"or(name=="Requests"and"Sort: Request order"or"Sort: Last seen"))
  sortButton:SetEnabled(name~="Users & Access"and name~="Personal List")
@@ -287,8 +284,8 @@ function api.Create(parent,replay,close)
  watermark:SetTexture("Interface\\AddOns\\InTheBinKoS\\Media\\Modern\\GuildMark.tga")
  watermark:SetSize(310,310);watermark:SetPoint("TOPLEFT",355,-285);watermark:SetBlendMode("ADD");watermark:SetAlpha(.035)
  label(window,"LISTS",20,-106,9,{.42,.40,.36})
- local choices={{"Guild List",-126},{"Personal List",-166},{"KoS Guilds",-206},{"Requests",-286},{"Users & Access",-326},{"Raid Teams",-366},{"PvP",-446},{"Settings",-486}}
- label(window,"GUILD",20,-266,9,{.42,.40,.36});label(window,"OTHER",20,-426,9,{.42,.40,.36})
+ local choices={{"Guild List",-126},{"Personal List",-166},{"KoS Guilds",-206},{"Requests",-286},{"Users & Access",-326},{"PvP",-406},{"Settings",-446}}
+ label(window,"GUILD",20,-266,9,{.42,.40,.36});label(window,"OTHER",20,-386,9,{.42,.40,.36})
  for _,choice in ipairs(choices)do
   local name=choice[1];local b=button(window,name,167,34,12,choice[2],function()selectPage(name)end)
   local function paint(hover)
@@ -311,8 +308,7 @@ function api.Create(parent,replay,close)
  subtitle=label(window,descriptions[active],215,-64,11,palette.muted,650)
  button(window,"Replay intro",116,30,887,-24,replay)
  button(window,"Refresh",116,30,760,-24,function()
-  if active=="Raid Teams"then InTheBinKoSRaidUI.Refresh();return
-  elseif active=="Users & Access"then ForeverKoS.RequestAddonUsers()
+  if active=="Users & Access"then ForeverKoS.RequestAddonUsers()
   elseif active=="PvP"then ForeverKoS.RequestPvPLeaderboard()
   elseif active=="Settings"then refreshSettings()
   elseif active~="Personal List"then ForeverKoS.Sync()end
@@ -324,7 +320,7 @@ function api.Create(parent,replay,close)
  search,searchBox=edit(content,344,214,-113)
  local searchHint=label(searchBox,"Search name or reason...",10,-9,11,palette.muted)
  search:SetScript("OnTextChanged",function(self)
-  if active=="PvP"or active=="Settings"or active=="Raid Teams"then
+  if active=="PvP"or active=="Settings"then
    query="";if self:GetText()~=""then self:SetText("")end;self:ClearFocus();return
   end
   query=self:GetText():lower();searchHint:SetShown(query=="");page=1;refresh()
@@ -394,9 +390,14 @@ function api.Create(parent,replay,close)
  fill(slider,305,3,0,-7,{.26,.25,.22})
  slider:SetThumbTexture("Interface\\Buttons\\WHITE8X8")
  local thumb=slider:GetThumbTexture();if thumb then thumb:SetSize(10,18);thumb:SetVertexColor(1,.56,.19)end
+ local backupButton=button(settings,"Guild Backup",160,27,634,-515,function()
+  if ForeverKoS.OpenSecurityPanel then ForeverKoS.OpenSecurityPanel()end
+ end)
+ backupButton:SetShown(InTheBinKoSModernBridge.CanManageAccess())
  local settingRefresh=false
  slider:SetScript("OnValueChanged",function(_,v)v=math.max(5,math.min(100,math.floor(v+.5)));if not settingRefresh then prefs().nearbyOpacity=v end;value:SetText(v.."%")end)
  refreshSettings=function()
+  backupButton:SetShown(InTheBinKoSModernBridge.CanManageAccess())
   for _,paint in ipairs(settingPainters)do paint()end
   settingRefresh=true;local v=tonumber(prefs().nearbyOpacity)or 20;if v~=v then v=20 end;slider:SetValue(math.max(5,math.min(100,v)));settingRefresh=false
  end
@@ -406,16 +407,14 @@ function api.Create(parent,replay,close)
  label(settings,"Settings apply to your current addon.",0,-525,10,palette.muted)
  fill(window,840,1,214,-653,{.20,.16,.11})
  window:SetScript("OnHide",function()search:ClearFocus();closeEditor();if GameTooltip then GameTooltip:Hide()end end)
- raidPage=InTheBinKoSRaidUI.Create(window)
  local elapsed=0
  window:SetScript("OnUpdate",function(_,delta)
   if not liveView then return end
   if not InTheBinKoSModernBridge.Available()then note("Addon data is not available yet.");return end
   elapsed=elapsed+delta;if elapsed<2 then return end;elapsed=0
   local allowed=InTheBinKoSModernBridge.CanManageAccess()
+  backupButton:SetShown(allowed)
   nav["Users & Access"]:SetShown(allowed)
-  nav["Raid Teams"]:SetShown(InTheBinKoSRaid.Allowed())
-  if active=="Raid Teams"and not InTheBinKoSRaid.Allowed()then selectPage("Guild List");return end
   officer=allowed
   local _,me=ForeverKoS.SightingContext()
   if type(me)~="string"and type(ForeverKoS.UnitCharacterName)=="function"then me=ForeverKoS.UnitCharacterName("player")end
@@ -425,14 +424,14 @@ function api.Create(parent,replay,close)
   elseif active~="Settings"then refresh(true)end
  end)
  status=label(window,"",214,-673,11,palette.muted,830)
- window:SetScript("OnMouseWheel",function(_,delta)if active~="Settings"and active~="Raid Teams"and not(window.editor and window.editor:IsShown())then page=page+(delta<0 and 1 or-1);refresh()end end);window:EnableMouseWheel(true)
+ window:SetScript("OnMouseWheel",function(_,delta)if active~="Settings"and not(window.editor and window.editor:IsShown())then page=page+(delta<0 and 1 or-1);refresh()end end);window:EnableMouseWheel(true)
  api.SetLiveView(true)
  return window
 end
 function api.Navigate(name)return selectPage(name)end
 function api.Rows()return filtered()end
 function api.State()return active,officer,page,selected end
-function api.Search(value)value=tostring(value or "");if active=="PvP"or active=="Settings"or active=="Raid Teams"then return false end;search:SetText(value);query=value:lower();page=1;refresh();return true end
+function api.Search(value)value=tostring(value or "");if active=="PvP"or active=="Settings"then return false end;search:SetText(value);query=value:lower();page=1;refresh();return true end
 function api.Select(index)if type(index)~="number"or index<1 or index~=math.floor(index)then return false end;selected=filtered()[index];if selected then page=math.floor((index-1)/8)+1 end;refresh()end
 
 function api.SetLiveView(value)
@@ -441,7 +440,6 @@ function api.SetLiveView(value)
  liveView=not not value
  closeEditor()
  roleButton:Hide()
- nav["Raid Teams"]:SetShown(InTheBinKoSRaid.Allowed())
  nav["Users & Access"]:SetShown(liveView and InTheBinKoSModernBridge.CanManageAccess()or not liveView and officer);nav["PvP"]:Show()
  window.rank:SetText(liveView and (liveRank().."\n"..(InTheBinKoSModernActions.CanEdit("Guild List")and"List editing enabled"or"Member access"))or(officer and"Ibis / Officer view"or"Trash / Member view"))
  if active=="Users & Access"and((liveView and not InTheBinKoSModernBridge.CanManageAccess())or(not liveView and not officer))then active="Guild List"end

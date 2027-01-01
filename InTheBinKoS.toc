@@ -2,9 +2,11 @@
 ## Title: <in the bin> KoS List
 ## Notes: Officer-managed guild KoS list and local sighting alerts.
 ## Author: Guild custom addon
-## Version: 0.7.0
-## SavedVariables: ForeverKoSDB, ForeverKoSTestDB, InTheBinKoSRaidDB
+## Version: 0.7.2
+## X-Curse-Project-ID: 1784566
+## SavedVariables: ForeverKoSDB, ForeverKoSTestDB
 Core.lua
+Security.lua
 Kills.lua
 PvPStats.lua
 WorldHKs.lua
@@ -24,9 +26,8 @@ PvPUI.lua
 ModernBridge.lua
 ModernActions.lua
 ModernRig.lua
-RaidTeams.lua
-RaidTeamsUI.lua
 ModernUI.lua
 ModernBoot.lua
 
 GuildPvPTooltip.lua
+SecurityUI.lua
