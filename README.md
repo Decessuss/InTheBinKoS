@@ -67,7 +67,7 @@ TBC TomTom links, Retail native pins, shared guild chat/aura alerts and list cha
 
 ## Publishing an update
 
-Change and test the code, update the TOC version, then push a version tag such as `v0.5.1`. GitHub Actions runs the Lua checks and builds one WoWForever ZIP. If validation passes, it publishes a GitHub release with that asset. A tag such as `v0.5.1-beta.1` is published as a prerelease. No personal access token or additional publishing service is needed: Actions uses its own repository-scoped token.
+Develop and test locally. Only push a release version tag when the project owner explicitly directs publication. A plain tag such as `v0.7.3` publishes a normal GitHub release and a CurseForge Release after validation. Test candidates must remain local or in untagged development commits; do not tag them for publication. Use prerelease tags only if the owner requests them. No personal access token or additional publishing service is needed: Actions uses its own repository-scoped token.
 
 The repository uses a small explicit packaging script so release archives contain only runtime files, documentation, aura strings and the guild artwork. There is no install-time build step for guild members.
 
@@ -101,7 +101,7 @@ Guild rules sync automatically with your own guild and stay separate from other 
 
 ### Automated CurseForge publishing
 
-Version tags (`v*`) validate the addon, publish the GitHub ZIP and submit the same package to CurseForge project 1784566. CurseForge uploads are Beta (Alpha for `-alpha` tags), WoW Forever 1.60.1 only, and publish automatically after approval. The GitHub release and CurseForge upload run independently after validation, so a CurseForge failure does not block GitHub downloads.
+Version tags (`v*`) validate the addon, publish the GitHub ZIP and submit the same package to CurseForge project 1784566. Plain version tags upload as Release, WoW Forever 1.60.1 only, and publish automatically after approval. Explicitly requested prerelease tags use Beta or Alpha instead. The GitHub release and CurseForge upload run independently after validation, so a CurseForge failure does not block GitHub downloads.
 
 One-time setup: create a CurseForge **author upload token** and store it in GitHub repository Settings → Secrets and variables → Actions as **CF_API_TOKEN**. Never commit the token. Run the release workflow manually with **check_curseforge** enabled to verify the token and version lookup without uploading a duplicate file. A missing/invalid secret fails clearly. This does not bypass CurseForge moderation.
 
